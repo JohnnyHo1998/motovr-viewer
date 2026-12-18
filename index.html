@@ -42,10 +42,16 @@
       <button id="xfer-send" class="grow">在電腦上：傳送到頭盔</button>
     </div>
     <div id="xfer-recv-box" class="xfer" hidden>
-      <div class="hint">輸入電腦上顯示的 6 位數配對碼：</div>
+      <div class="hint">用下面的數字鍵輸入電腦上顯示的 6 位數配對碼：</div>
       <div class="row">
-        <input id="xfer-code-in" class="grow" inputmode="numeric" maxlength="7" placeholder="例如 123456">
+        <input id="xfer-code-in" class="grow" type="text" autocomplete="off" maxlength="7" placeholder="例如 123456">
         <button id="xfer-connect">連線</button>
+      </div>
+      <div id="xfer-keypad" class="keypad">
+        <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+        <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+        <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+        <button data-k="clear">清除</button><button data-k="0">0</button><button data-k="back">⌫</button>
       </div>
       <div id="xfer-recv-status" class="hint"></div>
       <progress id="xfer-recv-prog" max="1" value="0" hidden></progress>
