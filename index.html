@@ -36,6 +36,38 @@
   </section>
 
   <section>
+    <h2>無線傳送模型（電腦 → 頭盔）</h2>
+    <div class="row">
+      <button id="xfer-recv" class="grow">在頭盔上：接收模型</button>
+      <button id="xfer-send" class="grow">在電腦上：傳送到頭盔</button>
+    </div>
+    <div id="xfer-recv-box" class="xfer" hidden>
+      <div class="hint">在電腦上按「傳送到頭盔」，輸入這組配對碼：</div>
+      <div id="xfer-code" class="xfer-code">… … …</div>
+      <div id="xfer-recv-status" class="hint"></div>
+      <progress id="xfer-recv-prog" max="1" value="0" hidden></progress>
+      <div class="row"><button id="xfer-recv-stop" class="grow">結束接收</button></div>
+    </div>
+    <div id="xfer-send-box" class="xfer" hidden>
+      <div class="row">
+        <input id="xfer-code-in" class="grow" inputmode="numeric" maxlength="7" placeholder="輸入頭盔上的 6 位數配對碼">
+        <button id="xfer-connect">連線</button>
+      </div>
+      <div class="row">
+        <button id="xfer-send-cur" class="grow" disabled>傳送目前這台車（含 CMF 設定）</button>
+      </div>
+      <div class="row">
+        <label class="btn-like grow" id="xfer-pick-label">選擇其他 .glb 傳送<input type="file" id="xfer-pick" accept=".glb" multiple hidden disabled></label>
+        <button id="xfer-send-settings" disabled title="只傳送 CMF 方案、標註、量測">只傳設定</button>
+      </div>
+      <div id="xfer-send-status" class="hint"></div>
+      <progress id="xfer-send-prog" max="1" value="0" hidden></progress>
+      <div class="row"><button id="xfer-send-stop" class="grow">關閉</button></div>
+    </div>
+    <div class="hint">檔案直接從電腦傳到頭盔（加密），不會存到任何網站。兩台都要連上網路。</div>
+  </section>
+
+  <section>
     <h2>模型</h2>
     <div class="row">
       <select id="model-select" class="grow"></select>
@@ -70,6 +102,12 @@
       <span class="lbl">曝光</span>
       <input type="range" id="exposure" min="0.3" max="2.5" step="0.05" class="grow">
       <span id="exposure-val" class="val"></span>
+    </div>
+    <div class="row" id="scene-buttons">
+      <span class="lbl">場景</span>
+      <button data-scene="showroom">展間</button>
+      <button data-scene="outdoor">戶外</button>
+      <button data-scene="studio">攝影棚</button>
     </div>
   </section>
 
@@ -155,8 +193,8 @@
     <ul class="help">
       <li><b>X 鍵</b>：開／關選單面板（用扳機點按鈕）</li>
       <li><b>Y 鍵</b>：切換騎乘視角 / 站立視角</li>
-      <li><b>左搖桿</b>：走動　<b>右搖桿</b>：左右轉向、上下升降</li>
-      <li><b>握把（Grip）</b>：抓住並移動／旋轉機車</li>
+      <li><b>左搖桿</b>：走動　<b>右搖桿</b>：左右轉向（騎乘時上下＝微調高度）</li>
+      <li><b>握把（Grip）</b>：抓住並移動／旋轉機車；指著選單按握把可移動選單</li>
       <li><b>扳機</b>：使用目前工具（量測、標註、選材質）</li>
       <li><b>A 鍵</b>：取消／刪除上一筆　<b>B 鍵</b>：切換工具</li>
     </ul>

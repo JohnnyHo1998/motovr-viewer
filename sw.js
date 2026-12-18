@@ -1,7 +1,7 @@
 // Offline cache: after the viewer has been opened once with internet, it keeps working without it.
 // App files: network first (so updates arrive), cached copy when offline.
 // CDN libraries (three.js, decoders, controller models): cache first (they are versioned).
-const CACHE = 'motovr-v1';
+const CACHE = 'motovr-v2';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
