@@ -42,17 +42,18 @@
       <button id="xfer-send" class="grow">在電腦上：傳送到頭盔</button>
     </div>
     <div id="xfer-recv-box" class="xfer" hidden>
-      <div class="hint">在電腦上按「傳送到頭盔」，輸入這組配對碼：</div>
-      <div id="xfer-code" class="xfer-code">… … …</div>
+      <div class="hint">輸入電腦上顯示的 6 位數配對碼：</div>
+      <div class="row">
+        <input id="xfer-code-in" class="grow" inputmode="numeric" maxlength="7" placeholder="例如 123456">
+        <button id="xfer-connect">連線</button>
+      </div>
       <div id="xfer-recv-status" class="hint"></div>
       <progress id="xfer-recv-prog" max="1" value="0" hidden></progress>
       <div class="row"><button id="xfer-recv-stop" class="grow">結束接收</button></div>
     </div>
     <div id="xfer-send-box" class="xfer" hidden>
-      <div class="row">
-        <input id="xfer-code-in" class="grow" inputmode="numeric" maxlength="7" placeholder="輸入頭盔上的 6 位數配對碼">
-        <button id="xfer-connect">連線</button>
-      </div>
+      <div class="hint">戴上頭盔，在頭盔的檢視器按「在頭盔上：接收模型」，輸入這組配對碼：</div>
+      <div id="xfer-code" class="xfer-code">… … …</div>
       <div class="row">
         <button id="xfer-send-cur" class="grow" disabled>傳送目前這台車（含 CMF 設定）</button>
       </div>
@@ -64,7 +65,7 @@
       <progress id="xfer-send-prog" max="1" value="0" hidden></progress>
       <div class="row"><button id="xfer-send-stop" class="grow">關閉</button></div>
     </div>
-    <div class="hint">檔案直接從電腦傳到頭盔（加密），不會存到任何網站。兩台都要連上網路。</div>
+    <div class="hint">檔案在電腦上先加密才送出，經 HTTPS 轉送到頭盔，不會存在任何網站。兩台都要連上網路，不必在同一個網路。</div>
   </section>
 
   <section>
