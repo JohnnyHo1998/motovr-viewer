@@ -156,68 +156,69 @@ export class DesktopUI {
       if (s.progress != null) pr.value = s.progress;
     };
 
-    // headset: receive
-    $('xfer-recv').onclick = async () => {
-      if (this.receiver) return;
+    // headset: enter the PC's code, then receive
+    $('xfer-recv').onclick = () => {
       this.closeSender();
       show('xfer-recv-box', true);
-      $('xfer-code').textContent = '… … …';
-      setMsg('recv', { text: '建立配對碼 …' });
+      if (!this.receiver) setMsg('recv', { text: '先在電腦上按「在電腦上：傳送到頭盔」，畫面會顯示配對碼。' });
+      $('xfer-code-in').focus();
+    };
+    const connect = async () => {
+      this.receiver?.stop();
+      $('xfer-connect').disabled = true;
+      this.receiver = new Receiver(app, (s) => setMsg('recv', s));
       try {
-        this.receiver = new Receiver(app, (s) => {
-          if (s.code) $('xfer-code').textContent = fmtCode(s.code);
-          setMsg('recv', s);
-        });
-        await this.receiver.start();
+        await this.receiver.connect($('xfer-code-in').value);
+        $('xfer-connect').textContent = '重新配對';
       } catch (e) {
         console.error(e);
         setMsg('recv', { text: e.message || String(e), error: true });
         this.receiver?.stop();
         this.receiver = null;
       }
+      $('xfer-connect').disabled = false;
     };
+    $('xfer-connect').onclick = connect;
+    $('xfer-code-in').onkeydown = (e) => e.key === 'Enter' && connect();
     this.closeReceiver = () => {
       this.receiver?.stop();
       this.receiver = null;
+      $('xfer-connect').textContent = '連線';
       show('xfer-recv-box', false);
     };
     $('xfer-recv-stop').onclick = () => this.closeReceiver();
 
-    // PC: send
+    // PC: show a code, wait for the headset, send
     const setConnected = (on) => {
       $('xfer-send-cur').disabled = !on || !this.currentEntry() || this.currentEntry().demo;
       $('xfer-send-settings').disabled = !on || !app.modelKey || app.modelKey === '__demo__';
       $('xfer-pick').disabled = !on;
       $('xfer-pick-label').classList.toggle('disabled', !on);
-      $('xfer-connect').textContent = on ? '重新連線' : '連線';
     };
     this.refreshSendButtons = () => setConnected(!!this.sender?.connected);
-    $('xfer-send').onclick = () => {
+    $('xfer-send').onclick = async () => {
       this.closeReceiver();
       show('xfer-send-box', true);
-      setConnected(!!this.sender?.connected);
-      if (!this.sender?.connected) setMsg('send', { text: '戴上頭盔，在頭盔的檢視器按「在頭盔上：接收模型」，把顯示的配對碼輸入上面。' });
-      $('xfer-code-in').focus();
-    };
-    const connect = async () => {
+      if (this.sender) return;
       setConnected(false);
-      this.sender?.close();
+      $('xfer-code').textContent = '… … …';
+      setMsg('send', { text: '建立配對碼 …' });
       this.sender = new Sender((s) => {
+        if (s.code) $('xfer-code').textContent = fmtCode(s.code);
         setMsg('send', s);
-        if (!this.xferBusy && (s.connected != null || s.closed)) setConnected(!!this.sender?.connected);
+        if (!this.xferBusy && s.connected != null) setConnected(!!this.sender?.connected);
       });
       try {
-        await this.sender.connect($('xfer-code-in').value);
+        await this.sender.start();
       } catch (e) {
+        console.error(e);
         setMsg('send', { text: e.message || String(e), error: true });
         this.sender?.close();
+        this.sender = null;
       }
-      setConnected(!!this.sender?.connected);
     };
-    $('xfer-connect').onclick = connect;
-    $('xfer-code-in').onkeydown = (e) => e.key === 'Enter' && connect();
     const run = async (fn) => {
-      for (const id of ['xfer-send-cur', 'xfer-send-settings', 'xfer-connect', 'xfer-pick']) $(id).disabled = true;
+      for (const id of ['xfer-send-cur', 'xfer-send-settings', 'xfer-pick']) $(id).disabled = true;
       $('xfer-pick-label').classList.add('disabled');
       this.xferBusy = true;
       try {
@@ -227,7 +228,6 @@ export class DesktopUI {
         setMsg('send', { text: '傳送失敗：' + (e.message || e), error: true });
       }
       this.xferBusy = false;
-      $('xfer-connect').disabled = false;
       setConnected(!!this.sender?.connected);
     };
     $('xfer-send-cur').onclick = () =>
