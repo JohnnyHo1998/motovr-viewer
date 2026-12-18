@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>機車 1:1 VR 檢視器</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/app.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+    "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.8.3/build/index.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="viewport"></div>
+<button id="sidebar-toggle" title="顯示/隱藏面板">☰</button>
+
+<aside id="sidebar">
+  <header>
+    <h1>機車 1:1 VR 檢視器</h1>
+    <div id="status">啟動中…</div>
+  </header>
+
+  <section>
+    <h2>進入頭盔</h2>
+    <div class="row">
+      <button id="btn-vr" class="primary" disabled>進入 VR</button>
+      <button id="btn-mr" class="primary" disabled>進入 MR（透視）</button>
+    </div>
+    <div id="xr-hint" class="hint"></div>
+  </section>
+
+  <section>
+    <h2>模型</h2>
+    <div class="row">
+      <select id="model-select" class="grow"></select>
+      <button id="btn-refresh" title="重新讀取 models 資料夾">↻</button>
+    </div>
+    <div class="row">
+      <label class="btn-like grow">＋ 加入模型到此裝置（.glb）<input type="file" id="file-input" multiple hidden></label>
+      <button id="btn-remove-model" class="danger" title="從此裝置刪除目前模型">刪除</button>
+    </div>
+    <div id="mode-hint" class="hint"></div>
+    <div id="dims" class="dims"></div>
+    <div class="row">
+      <span class="lbl">單位</span>
+      <select id="unit-select">
+        <option value="auto">自動判斷</option>
+        <option value="m">公尺 m</option>
+        <option value="cm">公分 cm</option>
+        <option value="mm">公釐 mm</option>
+        <option value="inch">英吋 inch</option>
+      </select>
+      <span id="unit-hint" class="hint"></span>
+    </div>
+    <div class="row">
+      <span class="lbl">旋轉</span>
+      <button data-rot="0">X +90°</button>
+      <button data-rot="1">Y +90°</button>
+      <button data-rot="2">Z +90°</button>
+      <button id="btn-rot-reset">重設</button>
+    </div>
+    <div class="hint">車頭應朝向地上的藍色「前」箭頭；車輪應貼地。</div>
+    <div class="row">
+      <span class="lbl">曝光</span>
+      <input type="range" id="exposure" min="0.3" max="2.5" step="0.05" class="grow">
+      <span id="exposure-val" class="val"></span>
+    </div>
+  </section>
+
+  <section>
+    <h2>工具</h2>
+    <div class="row tools" id="tool-buttons">
+      <button data-tool="none">檢視</button>
+      <button data-tool="pick">選材質</button>
+      <button data-tool="measure">量測</button>
+      <button data-tool="annotate">標註</button>
+      <button data-tool="seat">座位點</button>
+    </div>
+    <div id="tool-hint" class="hint"></div>
+    <div class="row">
+      <button id="btn-ride-desktop">騎乘視角</button>
+      <button id="btn-view-reset">重設視角</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>CMF 配色</h2>
+    <div id="cmf-selected" class="selected">尚未選擇材質（用「選材質」工具點機車，或從下方清單選）</div>
+    <div class="row">
+      <input type="color" id="cmf-color">
+      <span class="lbl">金屬</span><input type="range" id="cmf-metal" min="0" max="1" step="0.01" class="grow">
+    </div>
+    <div class="row">
+      <span class="lbl">粗糙</span><input type="range" id="cmf-rough" min="0" max="1" step="0.01" class="grow">
+      <span class="lbl">透明漆</span><input type="range" id="cmf-clear" min="0" max="1" step="0.01" class="grow">
+    </div>
+    <div id="palette" class="palette"></div>
+    <div id="finishes" class="row wrap"></div>
+    <div class="row">
+      <button id="cmf-reset-one">還原此材質</button>
+      <button id="cmf-reset-all">全部還原</button>
+    </div>
+    <h3>配色方案</h3>
+    <div class="row">
+      <input id="preset-name" class="grow" placeholder="方案名稱，例如：消光黑 + 古銅輪框">
+      <button id="preset-save">儲存目前配色</button>
+    </div>
+    <div id="preset-list" class="list"></div>
+    <h3>材質清單</h3>
+    <input id="mat-filter" placeholder="搜尋材質名稱…">
+    <div id="mat-list" class="list tall"></div>
+  </section>
+
+  <section>
+    <h2>量測</h2>
+    <div id="measure-list" class="list"></div>
+    <div class="row"><button id="measure-clear">清除全部量測</button></div>
+  </section>
+
+  <section>
+    <h2>標註</h2>
+    <div id="anno-list" class="list"></div>
+    <div class="row">
+      <button id="anno-export">匯出 CSV（標註 + 量測）</button>
+      <button id="anno-clear">清除全部標註</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>設定檔（CMF 方案、標註、量測）</h2>
+    <div class="row">
+      <button id="data-export" class="grow">匯出設定檔</button>
+      <label class="btn-like grow">匯入設定檔<input type="file" id="data-import" accept=".json,application/json" hidden></label>
+    </div>
+    <div class="hint" id="data-hint"></div>
+  </section>
+
+  <section>
+    <h2>騎乘視角</h2>
+    <div class="row">
+      <span class="lbl">座墊到眼睛高度</span>
+      <input type="number" id="eye-height" min="0.4" max="1.2" step="0.01" style="width:5em"> m
+    </div>
+    <div class="hint">先用「座位點」工具點一下座墊；在頭盔中坐在椅子上按 Y 鍵進入騎乘視角，再用右搖桿上下微調高度。</div>
+  </section>
+
+  <section>
+    <h2>Quest 操作</h2>
+    <ul class="help">
+      <li><b>X 鍵</b>：開／關選單面板（用扳機點按鈕）</li>
+      <li><b>Y 鍵</b>：切換騎乘視角 / 站立視角</li>
+      <li><b>左搖桿</b>：走動　<b>右搖桿</b>：左右轉向、上下升降</li>
+      <li><b>握把（Grip）</b>：抓住並移動／旋轉機車</li>
+      <li><b>扳機</b>：使用目前工具（量測、標註、選材質）</li>
+      <li><b>A 鍵</b>：取消／刪除上一筆　<b>B 鍵</b>：切換工具</li>
+    </ul>
+  </section>
+</aside>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
