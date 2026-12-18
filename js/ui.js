@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { PALETTE, FINISHES } from './cmf.js';
 import { TOOL_HINTS } from './tools.js';
 import { fmtMM, fmtMM1 } from './util.js';
+import { Receiver, Sender, fmtCode } from './transfer.js';
+import { library } from './library.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -11,6 +13,7 @@ export class DesktopUI {
   constructor(app) {
     this.app = app;
     this.bind();
+    this.bindTransfer();
     this.checkXR();
     app.on('models-listed', () => this.renderModelSelect());
     app.on('model-loaded', () => {
@@ -58,6 +61,10 @@ export class DesktopUI {
     document.querySelectorAll('[data-rot]').forEach((b) => (b.onclick = () => app.rotate(+b.dataset.rot)));
     $('btn-rot-reset').onclick = () => app.resetRotation();
     $('exposure').oninput = (e) => app.setExposure(+e.target.value);
+    document.querySelectorAll('[data-scene]').forEach((b) => (b.onclick = () => app.setSceneKind(b.dataset.scene)));
+    const renderScene = () => document.querySelectorAll('[data-scene]').forEach((b) => b.classList.toggle('active', b.dataset.scene === app.sceneKind));
+    app.on('scene-changed', renderScene);
+    renderScene();
 
     $('btn-vr').onclick = () => this.enterXR('immersive-vr');
     $('btn-mr').onclick = () => this.enterXR('immersive-ar');
@@ -133,6 +140,128 @@ export class DesktopUI {
         app.save();
       }
     };
+  }
+
+  // ------------------------------------------------------------------ wireless transfer
+  bindTransfer() {
+    const app = this.app;
+    const show = (id, on) => ($(id).hidden = !on);
+    const setMsg = (prefix, s) => {
+      const st = $(`xfer-${prefix}-status`);
+      if (s.text != null) st.textContent = s.text;
+      st.classList.toggle('error', !!s.error);
+      st.classList.toggle('ok', !!s.done);
+      const pr = $(`xfer-${prefix}-prog`);
+      pr.hidden = s.progress == null || s.done || s.error;
+      if (s.progress != null) pr.value = s.progress;
+    };
+
+    // headset: receive
+    $('xfer-recv').onclick = async () => {
+      if (this.receiver) return;
+      this.closeSender();
+      show('xfer-recv-box', true);
+      $('xfer-code').textContent = '… … …';
+      setMsg('recv', { text: '建立配對碼 …' });
+      try {
+        this.receiver = new Receiver(app, (s) => {
+          if (s.code) $('xfer-code').textContent = fmtCode(s.code);
+          setMsg('recv', s);
+        });
+        await this.receiver.start();
+      } catch (e) {
+        console.error(e);
+        setMsg('recv', { text: e.message || String(e), error: true });
+        this.receiver?.stop();
+        this.receiver = null;
+      }
+    };
+    this.closeReceiver = () => {
+      this.receiver?.stop();
+      this.receiver = null;
+      show('xfer-recv-box', false);
+    };
+    $('xfer-recv-stop').onclick = () => this.closeReceiver();
+
+    // PC: send
+    const setConnected = (on) => {
+      $('xfer-send-cur').disabled = !on || !this.currentEntry() || this.currentEntry().demo;
+      $('xfer-send-settings').disabled = !on || !app.modelKey || app.modelKey === '__demo__';
+      $('xfer-pick').disabled = !on;
+      $('xfer-pick-label').classList.toggle('disabled', !on);
+      $('xfer-connect').textContent = on ? '重新連線' : '連線';
+    };
+    this.refreshSendButtons = () => setConnected(!!this.sender?.connected);
+    $('xfer-send').onclick = () => {
+      this.closeReceiver();
+      show('xfer-send-box', true);
+      setConnected(!!this.sender?.connected);
+      if (!this.sender?.connected) setMsg('send', { text: '戴上頭盔，在頭盔的檢視器按「在頭盔上：接收模型」，把顯示的配對碼輸入上面。' });
+      $('xfer-code-in').focus();
+    };
+    const connect = async () => {
+      setConnected(false);
+      this.sender?.close();
+      this.sender = new Sender((s) => {
+        setMsg('send', s);
+        if (!this.xferBusy && (s.connected != null || s.closed)) setConnected(!!this.sender?.connected);
+      });
+      try {
+        await this.sender.connect($('xfer-code-in').value);
+      } catch (e) {
+        setMsg('send', { text: e.message || String(e), error: true });
+        this.sender?.close();
+      }
+      setConnected(!!this.sender?.connected);
+    };
+    $('xfer-connect').onclick = connect;
+    $('xfer-code-in').onkeydown = (e) => e.key === 'Enter' && connect();
+    const run = async (fn) => {
+      for (const id of ['xfer-send-cur', 'xfer-send-settings', 'xfer-connect', 'xfer-pick']) $(id).disabled = true;
+      $('xfer-pick-label').classList.add('disabled');
+      this.xferBusy = true;
+      try {
+        await fn();
+      } catch (e) {
+        console.error(e);
+        setMsg('send', { text: '傳送失敗：' + (e.message || e), error: true });
+      }
+      this.xferBusy = false;
+      $('xfer-connect').disabled = false;
+      setConnected(!!this.sender?.connected);
+    };
+    $('xfer-send-cur').onclick = () =>
+      run(async () => {
+        const entry = this.currentEntry();
+        setMsg('send', { text: `讀取 ${entry.label} …`, connected: true });
+        const blob = entry.device ? await library.get(entry.key) : await (await fetch(entry.url)).blob();
+        if (!blob) throw new Error('找不到模型檔');
+        await this.sender.sendFile(entry.key, blob, this.settingsPayload());
+      });
+    $('xfer-send-settings').onclick = () => run(() => this.sender.sendSettings(app.modelKey, this.settingsPayload()));
+    $('xfer-pick').onchange = (e) => {
+      const files = [...e.target.files].filter((f) => /\.glb$/i.test(f.name));
+      e.target.value = '';
+      run(async () => {
+        for (const f of files) await this.sender.sendFile(f.name, f, null);
+      });
+    };
+    this.closeSender = () => {
+      this.sender?.close();
+      this.sender = null;
+      show('xfer-send-box', false);
+    };
+    $('xfer-send-stop').onclick = () => this.closeSender();
+    app.on('model-loaded', () => this.refreshSendButtons());
+  }
+
+  currentEntry() {
+    return this.app.modelEntries.find((x) => x.id === this.app.modelId) || null;
+  }
+
+  settingsPayload() {
+    const { rev, by, ...data } = this.app.data;
+    return data;
   }
 
   async checkXR() {

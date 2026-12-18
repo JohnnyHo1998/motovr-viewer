@@ -7,6 +7,7 @@ import { TOOL_NAMES } from './tools.js';
 import { Label, UP, fmtMM, fmtMM1, wrapAngle } from './util.js';
 
 const TOOL_CYCLE = ['none', 'measure', 'annotate', 'pick'];
+export const SCENE_NAMES = { showroom: '展間', outdoor: '戶外', studio: '攝影棚' };
 
 function yawOf(matrixWorld) {
   // yaw from the controller's right (+X) axis: robust even when the controller points down
@@ -27,6 +28,10 @@ export class XRManager {
     this.prevButtons = {};
     this.snapReady = true;
     this.placePanelFrames = 0;
+    this.stickArmed = {};
+    this.sessionStart = 0;
+    this.rideBaseY = 0;
+    this.panelGrab = null;
     this.raycaster = new THREE.Raycaster();
     this.raycaster.firstHitOnly = true;
 
@@ -48,11 +53,13 @@ export class XRManager {
       c.addEventListener('disconnected', () => {
         c.userData.source = null;
         if (this.grab && this.grab.c === c) this.endGrab();
+        if (this.panelGrab && this.panelGrab.c === c) this.panelGrab = null;
       });
       c.addEventListener('selectstart', () => this.onSelect(c));
-      c.addEventListener('squeezestart', () => this.startGrab(c));
+      c.addEventListener('squeezestart', () => (c.userData.onPanel ? this.startPanelGrab(c) : this.startGrab(c)));
       c.addEventListener('squeezeend', () => {
         if (this.grab && this.grab.c === c) this.endGrab();
+        if (this.panelGrab && this.panelGrab.c === c) this.panelGrab = null;
       });
 
       const rayGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1)]);
@@ -110,6 +117,10 @@ export class XRManager {
     app.player.rotation.set(0, 0, 0);
     this.riding = false;
     this.page = 'view';
+    this.sessionStart = performance.now();
+    this.stickArmed = {};
+    this.prevButtons = {};
+    this.panelGrab = null;
     app.setEnvVisible(true);
     this.placePanelFrames = 30; // open the menu in front of the user once the head pose is known
     app.emit('xr-changed', true);
@@ -147,6 +158,7 @@ export class XRManager {
 
     this.handleGamepads(dt);
     this.updateGrab();
+    this.updatePanelGrab();
 
     const hovers = new Set();
     let toolHover = null;
@@ -232,23 +244,36 @@ export class XRManager {
       const prev = this.prevButtons[hand] || [];
       const pressed = (i) => !!(gp.buttons[i] && gp.buttons[i].pressed);
       const edge = (i) => pressed(i) && !prev[i];
+      // Ignore a stick until it has been seen centred once since the session started:
+      // a stick that is held, drifting or reporting a stale value at entry must not move the user.
+      const mag = Math.hypot(ax, ay);
+      if (!this.stickArmed[hand]) {
+        if (mag < 0.12 && performance.now() - this.sessionStart > 400) this.stickArmed[hand] = true;
+      }
+      const armed = this.stickArmed[hand];
 
       if (hand === 'left') {
-        if (Math.hypot(ax, ay) > 0.15) this.move(ax, ay, dt);
+        if (armed && mag > 0.25) this.move(ax, ay, dt);
         if (edge(4)) this.togglePanel();
         if (edge(5)) this.toggleRide();
       } else if (hand === 'right') {
-        if (this.snapReady && Math.abs(ax) > 0.7) {
+        if (armed && this.snapReady && Math.abs(ax) > 0.7) {
           this.snapTurn(-Math.sign(ax) * (Math.PI / 6));
           this.snapReady = false;
         }
         if (Math.abs(ax) < 0.3) this.snapReady = true;
-        if (Math.abs(ay) > 0.2 && Math.abs(ax) < 0.5) app.player.position.y -= ay * 0.5 * dt;
+        // up/down only fine-tunes the eye height while riding, within ±40 cm
+        if (armed && this.riding && Math.abs(ay) > 0.35 && Math.abs(ax) < 0.5) {
+          const y = app.player.position.y - ay * 0.3 * dt;
+          app.player.position.y = THREE.MathUtils.clamp(y, this.rideBaseY - 0.4, this.rideBaseY + 0.4);
+        }
         if (edge(4)) app.tools.undo();
         if (edge(5)) this.cycleTool();
       }
       this.prevButtons[hand] = gp.buttons.map((b) => b.pressed);
     }
+    // standing: the floor is always at the user's real floor
+    if (!this.riding) app.player.position.y = 0;
   }
 
   move(ax, ay, dt) {
@@ -309,6 +334,25 @@ export class XRManager {
     this.grab = null;
   }
 
+  // ---------------------------------------------------------------- grab menu panel
+  /** Point at the menu and hold Grip: the menu follows the controller and keeps facing the user. */
+  startPanelGrab(c) {
+    if (this.panelGrab || !this.panel.mesh.visible) return;
+    c.updateMatrixWorld(true);
+    this.panelGrab = { c, local: c.worldToLocal(this.panel.mesh.position.clone()) };
+    this.pulse(c, 0.4, 30);
+  }
+
+  updatePanelGrab() {
+    const g = this.panelGrab;
+    if (!g) return;
+    g.c.updateMatrixWorld(true);
+    const p = g.c.localToWorld(g.local.clone());
+    this.panel.mesh.position.copy(p);
+    const head = this.app.camera.getWorldPosition(new THREE.Vector3());
+    this.panel.mesh.lookAt(head);
+  }
+
   // ---------------------------------------------------------------- views
   standView() {
     const app = this.app;
@@ -351,6 +395,7 @@ export class XRManager {
     const theta = Math.atan2(fwd.x, fwd.z) - Math.atan2(look.x, look.z);
     app.player.rotation.set(0, theta, 0);
     app.player.position.copy(desired).sub(camLocal.applyAxisAngle(UP, theta));
+    this.rideBaseY = app.player.position.y;
   }
 
   // ---------------------------------------------------------------- panel
@@ -423,46 +468,55 @@ export class XRManager {
 
   buildViewPage(p, d) {
     const app = this.app;
-    p.text('視角', 40, 330, { size: 30, color: '#8e96a1' });
-    p.button('stand', '站立視角', 40, 348, 462, 86, () => this.standView(), { active: !this.riding });
-    p.button('ride', '騎乘視角（Y）', 522, 348, 462, 86, () => this.toggleRide(), { active: this.riding });
+    const muted = '#8e96a1';
+    p.text('視角', 40, 318, { size: 28, color: muted });
+    p.button('stand', '站立視角', 40, 332, 462, 76, () => this.standView(), { active: !this.riding });
+    p.button('ride', '騎乘視角（Y）', 522, 332, 462, 76, () => this.toggleRide(), { active: this.riding });
 
-    p.text(`騎乘時眼睛高於座墊：${fmtMM(d.eyeAboveSeat)} mm（坐在椅子上效果最好）`, 40, 486, { size: 28, color: '#8e96a1', maxWidth: 944 });
+    p.text(`騎乘時眼睛高於座墊：${fmtMM(d.eyeAboveSeat)} mm（坐在椅子上效果最好）`, 40, 452, { size: 28, color: muted, maxWidth: 944 });
     const eye = (delta) => () => {
       d.eyeAboveSeat = Math.round((d.eyeAboveSeat + delta) * 100) / 100;
       app.save();
       if (this.riding) this.applyRide();
     };
-    p.button('eye-', '降低 2 cm', 40, 504, 462, 76, eye(-0.02));
-    p.button('eye+', '升高 2 cm', 522, 504, 462, 76, eye(0.02));
+    p.button('eye-', '降低 2 cm', 40, 466, 462, 70, eye(-0.02));
+    p.button('eye+', '升高 2 cm', 522, 466, 462, 70, eye(0.02));
 
-    p.text(`機車位置（離地 ${fmtMM(app.bike.position.y)} mm）　Grip 抓住可移動／旋轉`, 40, 636, { size: 28, color: '#8e96a1', maxWidth: 944 });
+    p.text(`機車位置（離地 ${fmtMM(app.bike.position.y)} mm）　Grip 抓住機車可移動／旋轉`, 40, 580, { size: 28, color: muted, maxWidth: 944 });
     const lift = (delta) => () => {
       app.bike.position.y = Math.round((app.bike.position.y + delta) * 1000) / 1000;
       app.updateLight();
     };
-    p.button('down', '下降 1 cm', 40, 654, 300, 76, lift(-0.01));
-    p.button('up', '上升 1 cm', 362, 654, 300, 76, lift(0.01));
-    p.button('reset-bike', '重設位置', 684, 654, 300, 76, () => {
+    p.button('down', '下降 1 cm', 40, 594, 300, 70, lift(-0.01));
+    p.button('up', '上升 1 cm', 362, 594, 300, 70, lift(0.01));
+    p.button('reset-bike', '重設位置', 684, 594, 300, 70, () => {
       app.resetBikePlacement();
       this.standView();
     });
 
-    p.text(`環境　曝光 ${d.exposure.toFixed(2)}`, 40, 786, { size: 28, color: '#8e96a1' });
     const isAR = this.mode === 'immersive-ar';
-    p.button('env', isAR ? (app.envVisible ? '虛擬環境：開' : '虛擬環境：關（透視）') : '透視需用「進入 MR」', 40, 804, 462, 76,
-      () => app.setEnvVisible(!app.envVisible), { disabled: !isAR, active: isAR && !app.envVisible, size: 30 });
-    p.button('exp-', '曝光 −', 522, 804, 220, 76, () => app.setExposure(Math.max(0.3, d.exposure - 0.1)));
-    p.button('exp+', '曝光 ＋', 764, 804, 220, 76, () => app.setExposure(Math.min(2.5, d.exposure + 0.1)));
+    p.text(isAR && !app.envVisible ? '場景（目前為透視，按場景按鈕可切回虛擬環境）' : '場景', 40, 708, { size: 28, color: muted });
+    Object.entries(SCENE_NAMES).forEach(([k, label], i) => {
+      p.button('scene-' + k, label, 40 + i * 322, 722, 300, 70, () => {
+        app.setSceneKind(k);
+        if (!app.envVisible) app.setEnvVisible(true);
+      }, { active: app.envVisible && app.sceneKind === k });
+    });
+
+    p.text(`曝光 ${d.exposure.toFixed(2)}`, 40, 836, { size: 28, color: muted });
+    p.button('env', isAR ? (app.envVisible ? '切換到透視（真實空間）' : '透視中') : '透視需用「進入 MR」', 40, 850, 462, 70,
+      () => app.setEnvVisible(!app.envVisible), { disabled: !isAR, active: isAR && !app.envVisible, size: 28 });
+    p.button('exp-', '曝光 −', 522, 850, 220, 70, () => app.setExposure(Math.max(0.3, d.exposure - 0.1)));
+    p.button('exp+', '曝光 ＋', 764, 850, 220, 70, () => app.setExposure(Math.min(2.5, d.exposure + 0.1)));
 
     const hints = [
-      'X 選單　Y 騎乘視角　Grip 抓住移動機車',
-      '左搖桿 走動　右搖桿 轉向 ／ 上下升降',
+      'X 選單　Y 騎乘視角　Grip 抓住機車或此選單可移動',
+      '左搖桿 走動　右搖桿 轉向（騎乘時上下＝微調高度）',
       '扳機 使用工具　A 取消／刪除上一筆　B 切換工具',
     ];
-    hints.forEach((h, i) => p.text(h, 40, 950 + i * 44, { size: 28, color: '#b6bcc5' }));
+    hints.forEach((h, i) => p.text(h, 40, 976 + i * 42, { size: 27, color: '#b6bcc5' }));
     this.H_MSG = 1060;
-    p.button('exit', '離開頭盔', 40, 1140, 944, 76, () => this.exit(), { danger: true });
+    p.button('exit', '離開頭盔', 40, 1146, 944, 70, () => this.exit(), { danger: true });
   }
 
   buildCmfPage(p, d) {

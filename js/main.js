@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { Scenes, SCENE_KINDS } from './scenes.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import { Store, defaultData } from './store.js';
 import { CMF } from './cmf.js';
@@ -112,8 +112,6 @@ class App extends EventTarget {
 
   initScene() {
     const scene = (this.scene = new THREE.Scene());
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
     this.camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.02, 300);
     this.player = new THREE.Group();
@@ -128,40 +126,12 @@ class App extends EventTarget {
     this.orbit.maxPolarAngle = Math.PI * 0.495;
     this.orbit.target.set(0, 0.6, -1.6);
 
-    // --- virtual environment (hidden in passthrough)
-    const sky = new THREE.Mesh(
-      new THREE.SphereGeometry(80, 48, 24),
-      new THREE.ShaderMaterial({
-        side: THREE.BackSide,
-        depthWrite: false,
-        uniforms: {
-          top: { value: new THREE.Color('#aeb8c4') },
-          horizon: { value: new THREE.Color('#e4e7ea') },
-          bottom: { value: new THREE.Color('#8f949a') },
-        },
-        vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-        fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom; varying vec3 vDir;
-          void main(){ float h = vDir.y; vec3 c = h > 0.0 ? mix(horizon, top, pow(h, 0.7)) : mix(horizon, bottom, pow(-h, 0.35));
-          gl_FragColor = vec4(c, 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-          }`,
-      }),
-    );
-    sky.renderOrder = -10;
-    sky.frustumCulled = false;
-
-    const floorTex = this.makeFloorTexture();
-    const floor = new THREE.Mesh(
-      new THREE.CircleGeometry(30, 96),
-      new THREE.MeshStandardMaterial({ color: '#c3c6ca', roughness: 0.92, metalness: 0, map: floorTex }),
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-
-    this.env = new THREE.Group();
-    this.env.add(sky, floor);
+    // --- virtual environments: 展間 / 戶外 / 攝影棚 (all hidden in passthrough)
+    this.scenes = new Scenes(this);
+    this.env = this.scenes.root;
     scene.add(this.env);
+    const savedScene = params.get('scene') || localStorage.getItem('motovr.scene');
+    this.sceneKind = SCENE_KINDS.includes(savedScene) ? savedScene : 'showroom';
 
     // shadow catcher used in passthrough (MR) mode
     this.shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.38 }));
@@ -190,33 +160,7 @@ class App extends EventTarget {
     lbl.position.set(0, 0.02, 0.45);
     this.frontArrow.add(arrow, lbl);
     this.bike.add(this.frontArrow);
-  }
-
-  makeFloorTexture() {
-    const c = document.createElement('canvas');
-    c.width = c.height = 512;
-    const g = c.getContext('2d');
-    g.fillStyle = '#ffffff';
-    g.fillRect(0, 0, 512, 512);
-    g.strokeStyle = 'rgba(0,0,0,0.22)';
-    g.lineWidth = 3;
-    g.strokeRect(0, 0, 512, 512); // 1 m grid lines
-    g.strokeStyle = 'rgba(0,0,0,0.07)';
-    g.lineWidth = 2;
-    for (let i = 1; i < 10; i++) {
-      g.beginPath();
-      g.moveTo(i * 51.2, 0);
-      g.lineTo(i * 51.2, 512);
-      g.moveTo(0, i * 51.2);
-      g.lineTo(512, i * 51.2);
-      g.stroke();
-    }
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(60, 60); // circle radius 30 m -> 1 m per tile
-    t.anisotropy = 8;
-    return t;
+    this.scenes.apply(this.sceneKind, true);
   }
 
   // ------------------------------------------------------------------ models
@@ -443,8 +387,7 @@ class App extends EventTarget {
   updateLight() {
     const p = this.bike.position;
     const s = Math.max(this.dims.L, this.dims.W, 0.5) * 0.75 + 0.3;
-    this.sun.position.set(p.x + 1.2, p.y + 4, p.z + 1.8);
-    this.sun.target.position.set(p.x, p.y + this.dims.H * 0.4, p.z);
+    this.scenes.update(); // sun direction + studio softbox follow the bike
     const c = this.sun.shadow.camera;
     c.left = -s;
     c.right = s;
@@ -497,10 +440,20 @@ class App extends EventTarget {
 
   setEnvVisible(v) {
     this.envVisible = v;
-    this.env.visible = v;
+    this.scenes.apply(this.sceneKind, v);
     this.shadowCatcher.visible = !v;
-    this.shadowDirty = true;
+    this.updateLight();
     this.emit('env-changed', v);
+  }
+
+  setSceneKind(k) {
+    if (!SCENE_KINDS.includes(k)) return;
+    this.sceneKind = k;
+    localStorage.setItem('motovr.scene', k);
+    this.scenes.apply(k, this.envVisible);
+    this.updateLight();
+    this.emit('scene-changed', k);
+    if (this.xr?.panel.mesh.visible) this.xr.panel.redraw();
   }
 
   setExposure(v) {
