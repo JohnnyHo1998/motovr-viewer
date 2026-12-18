@@ -161,7 +161,18 @@ export class DesktopUI {
       this.closeSender();
       show('xfer-recv-box', true);
       if (!this.receiver) setMsg('recv', { text: '先在電腦上按「在電腦上：傳送到頭盔」，畫面會顯示配對碼。' });
-      $('xfer-code-in').focus();
+    };
+    // on-page number pad: the headset's own keyboard is not needed
+    $('xfer-keypad').onclick = (e) => {
+      const k = e.target.dataset?.k;
+      if (!k) return;
+      const inp = $('xfer-code-in');
+      let v = inp.value.replace(/\D/g, '');
+      if (k === 'clear') v = '';
+      else if (k === 'back') v = v.slice(0, -1);
+      else if (v.length < 6) v += k;
+      inp.value = v.length > 3 ? v.slice(0, 3) + ' ' + v.slice(3) : v;
+      if (v.length === 6) connect();
     };
     const connect = async () => {
       this.receiver?.stop();
