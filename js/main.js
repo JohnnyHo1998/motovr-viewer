@@ -13,6 +13,7 @@ import { XRManager } from './xr.js';
 import { DesktopUI } from './ui.js';
 import { buildDemoBike } from './demo.js';
 import { library } from './library.js';
+import { mergeByMaterial, capTextures, IS_HEADSET } from './optimize.js';
 import { DEG, Label, disposeTree, fmtMM } from './util.js';
 
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -273,6 +274,15 @@ class App extends EventTarget {
       if (entry.blobUrl) URL.revokeObjectURL(entry.url);
     }
 
+    ui.setStatus('最佳化模型 …');
+    await new Promise((r) => setTimeout(r, 0));
+    let parts = null;
+    try {
+      if (!entry.demo) parts = mergeByMaterial(root);
+      if (IS_HEADSET) await capTextures(root, 1024);
+    } catch (e) {
+      console.warn('optimize failed', e);
+    }
     ui.setStatus('建立加速結構 …');
     await new Promise((r) => setTimeout(r, 0));
     this.clearModel();
@@ -284,7 +294,8 @@ class App extends EventTarget {
     root.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = true;
-      o.receiveShadow = true;
+      // shadows on the bike itself cost a shadow-map lookup on every pixel of it: skip on the headset
+      o.receiveShadow = !IS_HEADSET;
       // refraction (transmission) needs an extra full render pass: too heavy for Quest,
       // so show transmissive parts (lenses, glass) as simple see-through material instead
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
@@ -301,6 +312,8 @@ class App extends EventTarget {
       this.meshes.push(o);
     });
     this.triangles = tris;
+    this.parts = parts;
+    if (parts) console.info(`model parts ${parts.before} -> ${parts.after}`);
     this.cmf.register(root);
 
     this.modelKey = entry.key;
